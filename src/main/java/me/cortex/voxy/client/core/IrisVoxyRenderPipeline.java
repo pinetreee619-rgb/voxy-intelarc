@@ -17,6 +17,7 @@ import org.lwjgl.opengl.GL30;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.opengl.GL30C.*;
@@ -35,6 +36,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final FullscreenBlit shaderDepthHackFixTransformBlit;
 
     private final GlBuffer shaderUniforms;
+    private final int[] opaqueAttachments;
+    private final int[] translucentAttachments;
 
     public IrisVoxyRenderPipeline(RenderProperties properties, IrisVoxyRenderPipelineData data, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency());
@@ -44,25 +47,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
         this.data.thePipeline = this;
 
-        //Bind the drawbuffers
-        var oDT = this.data.opaqueDrawTargets;
-        int[] binding = new int[oDT.length];
-        for (int i = 0; i < oDT.length; i++) {
-            binding[i] = GL30.GL_COLOR_ATTACHMENT0+i;
-            glNamedFramebufferTexture(this.fb.framebuffer.id, GL30.GL_COLOR_ATTACHMENT0+i, oDT[i], 0);
-        }
-        glNamedFramebufferDrawBuffers(this.fb.framebuffer.id, binding);
-
-        var tDT = this.data.translucentDrawTargets;
-        binding = new int[tDT.length];
-        for (int i = 0; i < tDT.length; i++) {
-            binding[i] = GL30.GL_COLOR_ATTACHMENT0+i;
-            glNamedFramebufferTexture(this.fbTranslucent.framebuffer.id, GL30.GL_COLOR_ATTACHMENT0+i, tDT[i], 0);
-        }
-        glNamedFramebufferDrawBuffers(this.fbTranslucent.framebuffer.id, binding);
-
-        this.fb.framebuffer.verify();
-        this.fbTranslucent.framebuffer.verify();
+        this.opaqueAttachments = configureDrawBuffers(this.fb, data.opaqueDrawTargets);
+        this.translucentAttachments = configureDrawBuffers(this.fbTranslucent, data.translucentDrawTargets);
 
         if (data.getUniforms() != null) {
             this.shaderUniforms = new GlBuffer(data.getUniforms().size());
@@ -77,6 +63,25 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
 
         this.depthBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag");
+    }
+
+    private static int[] configureDrawBuffers(DepthFramebuffer framebuffer, IntSupplier[] targets) {
+        int[] bindings = new int[targets.length];
+        for (int i = 0; i < targets.length; i++) {
+            bindings[i] = GL30.GL_COLOR_ATTACHMENT0 + i;
+        }
+        glNamedFramebufferDrawBuffers(framebuffer.framebuffer.id, bindings);
+        return new int[targets.length];
+    }
+
+    private static void updateDrawBuffers(DepthFramebuffer framebuffer, IntSupplier[] targets, int[] attachments) {
+        for (int i = 0; i < targets.length; i++) {
+            int texture = targets[i].getAsInt();
+            if (attachments[i] != texture) {
+                glNamedFramebufferTexture(framebuffer.framebuffer.id, GL30.GL_COLOR_ATTACHMENT0 + i, texture, 0);
+                attachments[i] = texture;
+            }
+        }
     }
 
     @Override
@@ -118,6 +123,9 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected int setup(Viewport<?> viewport, int sourceDepthTexture, int srcWidth, int srcHeight) {
+        // Iris can replace its render-target textures when the window changes size.
+        updateDrawBuffers(this.fb, this.data.opaqueDrawTargets, this.opaqueAttachments);
+        updateDrawBuffers(this.fbTranslucent, this.data.translucentDrawTargets, this.translucentAttachments);
         this.fb.resize(viewport.width, viewport.height);
         this.fbTranslucent.resize(viewport.width, viewport.height);
 

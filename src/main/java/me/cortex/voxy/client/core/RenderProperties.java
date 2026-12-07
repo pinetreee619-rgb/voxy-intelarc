@@ -70,7 +70,7 @@ public record RenderProperties(boolean isZero2One, boolean isReverseZ, boolean u
                 useReverseZ(),
                 false);
 
-        if (IrisUtil.IRIS_INSTALLED && IrisUtil.SHADER_SUPPORT) {
+        if (IrisUtil.supportsShaderPipeline()) {
             properties = new RenderProperties(properties.isZero2One(), properties.isReverseZ(), irisUseBlockAtlasUv());
         }
 

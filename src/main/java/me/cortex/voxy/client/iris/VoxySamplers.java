@@ -1,55 +1,84 @@
 package me.cortex.voxy.client.iris;
 
+import com.mojang.renderpearl.backend.opengl.GlTextureView;
+import me.cortex.voxy.client.core.gl.GlTexture;
+import net.irisshaders.iris.backend.IrisImage;
 import net.irisshaders.iris.gl.sampler.GlSampler;
 import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.gl.texture.TextureType;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.minecraft.client.Minecraft;
+
+import java.nio.ByteBuffer;
 
 public class VoxySamplers {
     public static void addSamplers(IrisRenderingPipeline pipeline, SamplerHolder samplers) {
-        var patchData = ((IGetVoxyPatchData)pipeline).voxy$getPatchData();
-        if (patchData != null) {
-            String[] opaqueNames = new String[]{"vxDepthTexOpaque"};
-            String[] translucentNames = new String[]{"vxDepthTexTrans"};
-            /*
-            if (IrisShaderPatch.IMPERSONATE_DISTANT_HORIZONS) {
-                opaqueNames = new String[]{"vxDepthTexOpaque", "dhDepthTex1"};
-                translucentNames = new String[]{"vxDepthTexTrans", "dhDepthTex", "dhDepthTex0"};
-            }*/
+        if (((IGetVoxyPatchData) pipeline).voxy$getPatchData() != null) {
+            addDepthSampler(pipeline, samplers, "vxDepthTexOpaque", true);
+            addDepthSampler(pipeline, samplers, "vxDepthTexTrans", false);
+        }
+    }
 
-            //TODO replace ()->0 with the actual depth texture id
-            samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
-                var pipeData = ((IGetIrisVoxyPipelineData)pipeline).voxy$getPipelineData();
-                if (pipeData == null) {
-                    return 0;
-                }
-                if (pipeData.thePipeline == null) {
-                    return 0;
-                }
+    private static void addDepthSampler(IrisRenderingPipeline pipeline, SamplerHolder samplers, String name, boolean opaque) {
+        var image = new DepthImage((IGetIrisVoxyPipelineData) pipeline, opaque);
+        samplers.addTextureSampler(new SamplerHolder.TextureBinding(name, null, () -> GlSampler.NEAREST,
+                null, () -> image), false, name);
+    }
 
-                //In theory the first frame could be null
-                var dt = pipeData.thePipeline.fb.getDepthTex();
-                if (dt == null) {
-                    return 0;
-                }
-                return dt.id;
-            }, ()->GlSampler.MIPPED_NEAREST_NEAREST, opaqueNames);
+    // Iris borrows this OpenGL image. Its owner can replace the backing texture on resize.
+    private record DepthImage(IGetIrisVoxyPipelineData pipeline, boolean opaque) implements IrisImage {
+        private GlTexture texture() {
+            var data = this.pipeline.voxy$getPipelineData();
+            if (data == null || data.thePipeline == null) {
+                return null;
+            }
+            return (this.opaque ? data.thePipeline.fb : data.thePipeline.fbTranslucent).getDepthTex();
+        }
 
-            samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
-                var pipeData = ((IGetIrisVoxyPipelineData)pipeline).voxy$getPipelineData();
-                if (pipeData == null) {
-                    return 0;
-                }
-                if (pipeData.thePipeline == null) {
-                    return 0;
-                }
-                //In theory the first frame could be null
-                var dt = pipeData.thePipeline.fbTranslucent.getDepthTex();
-                if (dt == null) {
-                    return 0;
-                }
-                return dt.id;
-            }, ()->GlSampler.MIPPED_NEAREST_NEAREST, translucentNames);
+        @Override
+        public TextureType getType() {
+            return TextureType.TEXTURE_2D;
+        }
+
+        @Override
+        public int getWidth() {
+            var texture = this.texture();
+            return texture == null ? Minecraft.getInstance().gameRenderer.mainRenderTarget().width : texture.getWidth();
+        }
+
+        @Override
+        public int getHeight() {
+            var texture = this.texture();
+            return texture == null ? Minecraft.getInstance().gameRenderer.mainRenderTarget().height : texture.getHeight();
+        }
+
+        @Override
+        public int getDepth() {
+            return 1;
+        }
+
+        @Override
+        public long getView() {
+            var texture = this.texture();
+            if (texture == null) {
+                return ((GlTextureView) Minecraft.getInstance().gameRenderer.mainRenderTarget().getDepthTextureView()).glId();
+            }
+            return texture.id;
+        }
+
+        @Override
+        public void upload(ByteBuffer pixels) {
+            throw new UnsupportedOperationException("Voxy owns this depth texture");
+        }
+
+        @Override
+        public void clear() {
+            throw new UnsupportedOperationException("Voxy owns this depth texture");
+        }
+
+        @Override
+        public void close() {
+            // The Voxy framebuffer owns the underlying texture.
         }
     }
 }
